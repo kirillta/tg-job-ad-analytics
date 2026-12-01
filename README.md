@@ -135,7 +135,9 @@ Additional automatically resolved operational folders (created relative to solut
 Configure each source in `config/stacks/channel-stacks.json` by Telegram chat ID. The optional
 `"adSelectionMode": "JobChannel"` field enables untagged posts for job channels. These posts
 are checked by the configured OpenAI client before ads are created, excluding owner announcements,
-promotions and job-seeker posts. Short vacancies are accepted in this mode. Omit the field or
+promotions and job-seeker posts. Recognized ad hashtags bypass OpenAI; job-seeker hashtags
+take precedence and reject the post even when ad hashtags are also present. Tag matching is
+case-insensitive. Short vacancies are accepted in this mode. Omit the field or
 use `"Tagged"` to retain existing hashtag filtering and the 300-character minimum.
 Restart the application after configuration changes. Re-import exports to recover previously
 discarded untagged messages. Classification decisions, including rejected posts, are cached

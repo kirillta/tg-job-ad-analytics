@@ -320,25 +320,35 @@ public sealed class TelegramAdPersistenceService
             MaxDegreeOfParallelism = Math.Max(1, _parallelOptions.MaxDegreeOfParallelism)
         }, async (message, ct) =>
         {
-            if (message.Tags.Any(tag => JobTags.Contains(tag.ToLowerInvariant())))
-                return;
-
-            var text = string.Join(' ', message.TextEntries.Select(entry => entry.Value));
-            if (!string.IsNullOrWhiteSpace(text) && await _classifier.IsJobAd(text, ct))
+            if (await IsChannelAd(message, _classifier.IsJobAd, ct))
                 selected.Add(message);
         });
 
         return [.. selected.ToList()];
     }
 
-    private static readonly HashSet<string> JobTags = 
-    [
+    internal static async Task<bool> IsChannelAd(MessageEntity message, Func<string, CancellationToken, Task<bool>> classify, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (message.Tags.Any(JobTags.Contains))
+            return false;
+
+        if (message.Tags.Any(AdTags.Contains))
+            return true;
+
+        var text = string.Join(' ', message.TextEntries.Select(entry => entry.Value));
+        
+        return !string.IsNullOrWhiteSpace(text) && await classify(text, cancellationToken);
+    }
+
+    private static readonly HashSet<string> JobTags = new(StringComparer.OrdinalIgnoreCase)
+    {
         "#резюме",
         "#ищу"
-    ];
+    };
 
-    private static readonly HashSet<string> AdTags =
-    [
+    private static readonly HashSet<string> AdTags = new(StringComparer.OrdinalIgnoreCase)
+    {
         "#вакансия",
         "#работа",
         "#job",
@@ -359,7 +369,7 @@ public sealed class TelegramAdPersistenceService
         "#relocate",
         "#полная",
         "#фуллтайм"
-    ];
+    };
 
     private const int MinimalValuebleMessageLength = 300;
 
