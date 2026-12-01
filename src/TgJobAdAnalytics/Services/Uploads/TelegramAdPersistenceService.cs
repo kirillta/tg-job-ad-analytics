@@ -246,6 +246,7 @@ public sealed class TelegramAdPersistenceService
 
             await _dbContext.SaveChangesAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);
+            _dbContext.ChangeTracker.Clear();
 
             addedCount += newBatch.Count;
             _logger.LogInformation($"Batch added {newBatch.Count} ads into the database");

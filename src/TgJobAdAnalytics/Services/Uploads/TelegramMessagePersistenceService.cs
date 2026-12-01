@@ -144,6 +144,7 @@ public sealed class TelegramMessagePersistenceService
         
             await _dbContext.Messages.AddRangeAsync(newBatch, cancellationToken);
             await _dbContext.SaveChangesAsync(cancellationToken);
+            _dbContext.ChangeTracker.Clear();
 
             addedCount += newBatch.Count;
         }
