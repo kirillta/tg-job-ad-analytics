@@ -210,6 +210,7 @@ public sealed class TelegramAdPersistenceService
             if (newBatch.Count == 0)
                 continue;
 
+            using var writeLock = await SqliteWriteLock.Acquire(cancellationToken);
             await using var transaction = await _dbContext.Database.BeginTransactionAsync(cancellationToken);
 
             _dbContext.Ads.AddRange(newBatch.Select(e => e.Ad));

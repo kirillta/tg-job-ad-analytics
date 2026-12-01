@@ -38,6 +38,7 @@ public sealed class JobAdClassificationService : IDisposable
             }
 
             var isJobAd = await Classify(text, cancellationToken);
+            using var writeLock = await SqliteWriteLock.Acquire(cancellationToken);
             await context.Database.ExecuteSqlInterpolatedAsync(
                 $"INSERT INTO JobAdClassifications (Id, IsJobAd) VALUES ({key}, {isJobAd}) ON CONFLICT(Id) DO UPDATE SET IsJobAd = excluded.IsJobAd", cancellationToken);
             

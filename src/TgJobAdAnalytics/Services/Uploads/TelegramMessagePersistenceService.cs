@@ -156,6 +156,7 @@ public sealed class TelegramMessagePersistenceService
                 continue;
         
             await _dbContext.Messages.AddRangeAsync(newBatch, cancellationToken);
+            using var writeLock = await SqliteWriteLock.Acquire(cancellationToken);
             await _dbContext.SaveChangesAsync(cancellationToken);
             _dbContext.ChangeTracker.Clear();
 

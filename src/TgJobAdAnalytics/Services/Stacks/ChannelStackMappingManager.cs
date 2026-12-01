@@ -82,6 +82,7 @@ public sealed class ChannelStackMappingManager
 
     private async Task UpdateDatabaseWithMissingStacks(ApplicationDbContext dbContext, List<string> missingChannels)
     {
+        using var writeLock = await SqliteWriteLock.Acquire();
         dbContext.TechnologyStacks.AddRange(missingChannels.Select(name => new TechnologyStackEntity
         {
             Id = Guid.CreateVersion7(),

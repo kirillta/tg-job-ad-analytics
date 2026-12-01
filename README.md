@@ -156,6 +156,7 @@ Export chats (JSON) via Telegram desktop. Place all exported JSON files (one fol
 ## Running
 
 `Upload:MaxConcurrentFiles` controls file concurrency independently of CPU transformation concurrency.
+Import database writes share one asynchronous writer slot per process; parsing, hashing and API calls remain parallel.
 Leave it `null` or omit it to use the available processor count. Set a positive integer to override it.
 
 Exports are parsed incrementally, with at most `Upload:BatchSize` messages transformed per batch.

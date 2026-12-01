@@ -70,6 +70,7 @@ public sealed class TelegramChatPersistenceService
     /// <param name="cancellationToken">Cancellation token.</param>
     public async ValueTask Upsert(TgChat chat, UploadedDataState state, DateTime timestamp, CancellationToken cancellationToken)
     {
+        using var writeLock = await SqliteWriteLock.Acquire(cancellationToken);
         switch (state)
         {
             case UploadedDataState.New:
