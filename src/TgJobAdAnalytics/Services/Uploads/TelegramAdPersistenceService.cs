@@ -313,19 +313,22 @@ public sealed class TelegramAdPersistenceService
 
     private async Task<List<MessageEntity>> SelectChannelAds(List<MessageEntity> messages, CancellationToken cancellationToken)
     {
-        var selected = new List<MessageEntity>();
-        foreach (var message in messages)
+        var selected = new System.Collections.Concurrent.ConcurrentBag<MessageEntity>();
+        await Parallel.ForEachAsync(messages, new ParallelOptions
         {
-            cancellationToken.ThrowIfCancellationRequested();
+            CancellationToken = cancellationToken,
+            MaxDegreeOfParallelism = Math.Max(1, _parallelOptions.MaxDegreeOfParallelism)
+        }, async (message, ct) =>
+        {
             if (message.Tags.Any(tag => JobTags.Contains(tag.ToLowerInvariant())))
-                continue;
+                return;
 
             var text = string.Join(' ', message.TextEntries.Select(entry => entry.Value));
-            if (!string.IsNullOrWhiteSpace(text) && await _classifier.IsJobAd(text, cancellationToken))
+            if (!string.IsNullOrWhiteSpace(text) && await _classifier.IsJobAd(text, ct))
                 selected.Add(message);
-        }
+        });
 
-        return selected;
+        return [.. selected.ToList()];
     }
 
     private static readonly HashSet<string> JobTags = 

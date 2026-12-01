@@ -14,6 +14,14 @@ namespace TgJobAdAnalytics.Data;
 
 public class ApplicationDbContext : DbContext
 {
+    public ApplicationDbContext(DbContextOptions<ApplicationDbContext> options) : base(options)
+    {
+        var builder = new ConfigurationBuilder()
+            .SetBasePath(Directory.GetCurrentDirectory())
+            .AddJsonFile("appsettings.json", optional: true);
+        _configuration = builder.Build();
+    }
+
     public ApplicationDbContext()
     {
         var builder = new ConfigurationBuilder()
@@ -26,6 +34,9 @@ public class ApplicationDbContext : DbContext
 
     protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
     {
+        if (optionsBuilder.IsConfigured)
+            return;
+
         var connectionString = _configuration.GetConnectionString("DefaultConnection");
         optionsBuilder.UseSqlite(connectionString);
         optionsBuilder.UseQueryTrackingBehavior(QueryTrackingBehavior.NoTracking);
@@ -141,6 +152,8 @@ public class ApplicationDbContext : DbContext
     public DbSet<ChatEntity> Chats { get; set; }
 
     public DbSet<MessageEntity> Messages { get; set; }
+
+    public DbSet<JobAdClassificationEntity> JobAdClassifications { get; set; }
 
     public DbSet<AdEntity> Ads { get; set; }
 

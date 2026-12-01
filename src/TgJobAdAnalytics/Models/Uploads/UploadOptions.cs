@@ -13,6 +13,8 @@ public sealed class UploadOptions
     /// </summary>
     public int BatchSize { get; set; } = 10000;
 
+    public bool RetryJobAdClassification { get; set; }
+
     /// <summary>
     /// Gets or sets the mode of operation for the upload process.
     /// </summary>

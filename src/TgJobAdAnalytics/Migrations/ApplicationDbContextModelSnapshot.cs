@@ -17,6 +17,14 @@ namespace TgJobAdAnalytics.Migrations
 #pragma warning disable 612, 618
             modelBuilder.HasAnnotation("ProductVersion", "9.0.9");
 
+            modelBuilder.Entity("TgJobAdAnalytics.Data.Messages.JobAdClassificationEntity", b =>
+                {
+                    b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("TEXT");
+                    b.Property<bool>("IsJobAd").HasColumnType("INTEGER");
+                    b.HasKey("Id");
+                    b.ToTable("JobAdClassifications");
+                });
+
             modelBuilder.Entity("TgJobAdAnalytics.Data.Messages.AdEntity", b =>
                 {
                     b.Property<Guid>("Id")

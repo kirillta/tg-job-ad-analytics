@@ -5,6 +5,8 @@ namespace TgJobAdAnalytics.Models.OpenAI;
 /// </summary>
 public class OpenAiOptions
 {
+    public string Model { get; set; } = string.Empty;
+
     /// <summary>
     /// Gets or sets the chunk size for streaming data during OpenAI processing. Affects memory usage and database query batching.
     /// </summary>

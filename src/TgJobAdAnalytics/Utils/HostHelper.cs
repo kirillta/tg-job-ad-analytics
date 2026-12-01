@@ -67,11 +67,15 @@ public static class HostHelper
             services.Configure<UploadOptions>(options =>
             {
                 options.BatchSize = int.Parse(context.Configuration["Upload:BatchSize"]!);
+                options.RetryJobAdClassification = context.Configuration.GetValue<bool>("Upload:RetryJobAdClassification");
                 options.Mode = Enum.Parse<UploadMode>(context.Configuration["Upload:Mode"]!);
                 options.SourcePath = GetOperationalPath("sources");
             });
 
-            services.Configure<OpenAiOptions>(context.Configuration.GetSection("OpenAI"));
+            services.AddOptions<OpenAiOptions>()
+                .Bind(context.Configuration.GetSection("OpenAI"))
+                .Validate(options => !string.IsNullOrWhiteSpace(options.Model), "OpenAI:Model is required.")
+                .ValidateOnStart();
 
             services.Configure<ParallelOptions>(options =>
             {
@@ -111,7 +115,7 @@ public static class HostHelper
             services.Configure<StackFilteringConfiguration>(
                 context.Configuration.GetSection("StackFiltering"));
 
-            services.AddSingleton(_ => 
+            services.AddSingleton(serviceProvider =>
             { 
                 var credentials = new ApiKeyCredential(Environment.GetEnvironmentVariable("PNKL_OPEN_AI_KEY")!);
 
@@ -121,7 +125,8 @@ public static class HostHelper
                     RetryPolicy = new System.ClientModel.Primitives.ClientRetryPolicy(maxRetries: 3)
                 };
 
-                return new ChatClient("gpt-5-nano", credentials, options);
+                var openAiOptions = serviceProvider.GetRequiredService<Microsoft.Extensions.Options.IOptions<OpenAiOptions>>().Value;
+                return new ChatClient(openAiOptions.Model, credentials, options);
             });
 
             services.AddSingleton<ConsoleStatusLinePrinter>();
