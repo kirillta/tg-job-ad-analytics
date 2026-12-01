@@ -111,6 +111,7 @@ Statistics Generation
   "ConnectionStrings": { "DefaultConnection": "Data Source=analytics.db" },
   "Upload": {
     "Mode": "Append",   // Skip | Append | Clean
+    "MaxConcurrentFiles": null, // null uses Environment.ProcessorCount
     "BatchSize": 10000
   },
   "SiteMetadata": {
@@ -153,6 +154,10 @@ Export chats (JSON) via Telegram desktop. Place all exported JSON files (one fol
 - `Clean` – purge message/ad tables then import
 
 ## Running
+
+`Upload:MaxConcurrentFiles` controls file concurrency independently of CPU transformation concurrency.
+Leave it `null` or omit it to use the available processor count. Set a positive integer to override it.
+
 Exports are parsed incrementally, with at most `Upload:BatchSize` messages transformed per batch.
 The reader buffers an individual message when it exceeds the read buffer size.
 If an export is malformed or an import is cancelled, previously committed message batches remain

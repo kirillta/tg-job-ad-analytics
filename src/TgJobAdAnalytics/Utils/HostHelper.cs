@@ -67,10 +67,15 @@ public static class HostHelper
             services.Configure<UploadOptions>(options =>
             {
                 options.BatchSize = int.Parse(context.Configuration["Upload:BatchSize"]!);
+                options.MaxConcurrentFiles = context.Configuration.GetValue<int?>("Upload:MaxConcurrentFiles") ?? options.MaxConcurrentFiles;
                 options.RetryJobAdClassification = context.Configuration.GetValue<bool>("Upload:RetryJobAdClassification");
                 options.Mode = Enum.Parse<UploadMode>(context.Configuration["Upload:Mode"]!);
                 options.SourcePath = GetOperationalPath("sources");
             });
+
+            services.AddOptions<UploadOptions>()
+                .Validate(options => options.MaxConcurrentFiles > 0, "Upload:MaxConcurrentFiles must be greater than zero.")
+                .ValidateOnStart();
 
             services.AddOptions<OpenAiOptions>()
                 .Bind(context.Configuration.GetSection("OpenAI"))

@@ -100,8 +100,9 @@ namespace TgJobAdAnalytics.Services.Uploads
             var parallelOptions = new ParallelOptions
             {
                 CancellationToken = cancellationToken,
-                MaxDegreeOfParallelism = Environment.ProcessorCount
+                MaxDegreeOfParallelism = _options.MaxConcurrentFiles
             };
+            _logger.LogInformation("Importing {FileCount} files with concurrency {MaxConcurrentFiles}", jsonFiles.Count, _options.MaxConcurrentFiles);
             await Parallel.ForEachAsync(jsonFiles, parallelOptions, async (fileName, ct) =>
             {
                 var addedAds = await ImportFile(fileName, timeStamp, ct);

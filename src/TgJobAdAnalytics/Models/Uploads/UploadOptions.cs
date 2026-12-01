@@ -13,6 +13,11 @@ public sealed class UploadOptions
     /// </summary>
     public int BatchSize { get; set; } = 10000;
 
+    /// <summary>
+    /// Gets or sets the number of files imported concurrently. Defaults to the available processor count.
+    /// </summary>
+    public int MaxConcurrentFiles { get; set; } = Environment.ProcessorCount;
+
     public bool RetryJobAdClassification { get; set; }
 
     /// <summary>
