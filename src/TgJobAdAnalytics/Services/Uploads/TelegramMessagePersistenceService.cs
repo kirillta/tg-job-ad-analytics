@@ -74,8 +74,9 @@ public sealed class TelegramMessagePersistenceService
 
     private async Task<int> AddOnlyNew(TgChat chat, DateTime timeStamp, CancellationToken cancellationToken)
     {
+        var incomingIds = chat.Messages.Select(message => message.Id).ToArray();
         var existingMessageTelegramIds = await _dbContext.Messages
-            .Where(m => m.TelegramChatId == chat.Id)
+            .Where(m => m.TelegramChatId == chat.Id && incomingIds.Contains(m.TelegramMessageId))
             .Select(m => m.TelegramMessageId)
             .ToHashSetAsync(cancellationToken);
 
@@ -88,6 +89,18 @@ public sealed class TelegramMessagePersistenceService
 
 
     private async Task<int> ProcessAndInsert(TgChat chat, List<TgMessage> messages, DateTime timeStamp, CancellationToken cancellationToken)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(_options.BatchSize);
+        var addedCount = 0;
+
+        foreach (var chunk in messages.Chunk(_options.BatchSize))
+            addedCount += await ProcessBatch(chat, chunk, timeStamp, cancellationToken);
+
+        return addedCount;
+    }
+
+
+    private async Task<int> ProcessBatch(TgChat chat, TgMessage[] messages, DateTime timeStamp, CancellationToken cancellationToken)
     {
         var entryBag = new ConcurrentBag<MessageEntity>();
         var mode = await _mappingManager.GetAdSelectionMode(chat.Id);

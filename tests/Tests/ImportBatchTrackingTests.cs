@@ -37,6 +37,7 @@ public class ImportBatchTrackingTests
             .Returns(_ => Task.FromResult(new ApplicationDbContext(options)));
 
         var mappingPath = Path.GetTempFileName();
+        var exportPath = Path.GetTempFileName();
         try
         {
             await File.WriteAllTextAsync(mappingPath,
@@ -59,7 +60,15 @@ public class ImportBatchTrackingTests
                 [new TgTextEntry(new string('a', 350), TgTextEntryType.PlainText),
                  new TgTextEntry("#vacancy", TgTextEntryType.HashTag)])).ToList());
 
-            Assert.Equal(5, await messages.Upsert(chat, UploadedDataState.New, DateTime.UtcNow, ct));
+            await File.WriteAllTextAsync(exportPath, System.Text.Json.JsonSerializer.Serialize(chat), ct);
+            var metadata = await TelegramChatJsonReader.ReadMetadata(exportPath, ct);
+            var imported = 0;
+            await using (var input = new TelegramChatJsonReader(exportPath))
+            {
+                await foreach (var batch in input.ReadBatches(upload.Value.BatchSize, ct))
+                    imported += await messages.Upsert(metadata with { Messages = batch }, UploadedDataState.New, DateTime.UtcNow, ct);
+            }
+            Assert.Equal(5, imported);
             Assert.Empty(context.ChangeTracker.Entries());
             Assert.Equal(new[] { 2, 2, 1 }, observer.BatchCounts);
             observer.BatchCounts.Clear();
@@ -82,6 +91,7 @@ public class ImportBatchTrackingTests
         finally
         {
             File.Delete(mappingPath);
+            File.Delete(exportPath);
         }
     }
 

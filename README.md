@@ -153,6 +153,10 @@ Export chats (JSON) via Telegram desktop. Place all exported JSON files (one fol
 - `Clean` – purge message/ad tables then import
 
 ## Running
+Exports are parsed incrementally, with at most `Upload:BatchSize` messages transformed per batch.
+The reader buffers an individual message when it exceeds the read buffer size.
+If an export is malformed or an import is cancelled, previously committed message batches remain
+in SQLite. Correct the export and rerun in `Append` mode to resume without reinserting those messages.
 From solution root:
 ```
 dotnet run --project src/TgJobAdAnalytics

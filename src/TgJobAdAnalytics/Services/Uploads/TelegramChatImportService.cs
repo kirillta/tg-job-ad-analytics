@@ -3,7 +3,6 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using System.Diagnostics;
-using System.Text.Json;
 using TgJobAdAnalytics.Data;
 using TgJobAdAnalytics.Models.Telegram;
 using TgJobAdAnalytics.Models.Uploads;
@@ -65,37 +64,9 @@ namespace TgJobAdAnalytics.Services.Uploads
             }
 
             if (_options.Mode == UploadMode.Clean)
-            {
-                await _telegramChatPersistenceService.RemoveAll(cancellationToken);
-                await _telegramMessagePersistenceService.RemoveAll(cancellationToken);
-                // Preserve ads and derived data (salaries, vectors) to avoid re-processing LLM and vectorization work
-                //_ = await _telegramAdPersistenceService.RemoveAll();
-            }
+                await CleanImportedData(cancellationToken);
 
-            var timeStamp = DateTime.UtcNow;
-            var jsonFiles = Directory.GetFiles(_options.SourcePath)
-                .Where(f => f.EndsWith(".json"))
-                .ToList();
-
-            var totalAddedAds = 0;
-            var parallelOptions = new ParallelOptions { CancellationToken = cancellationToken, MaxDegreeOfParallelism = Environment.ProcessorCount };
-            await Parallel.ForEachAsync(jsonFiles, parallelOptions, async (fileName, ct) =>
-            {
-                var chatProcessingTime = Stopwatch.GetTimestamp();
-                var chatFileName = Path.GetFileName(fileName);
-                _logger.LogInformation("Processing file: {FileName}", chatFileName);
-
-                await using var scope = _scopeFactory.CreateAsyncScope();
-                var adService = scope.ServiceProvider.GetRequiredService<TelegramAdPersistenceService>();
-                var chatService = scope.ServiceProvider.GetRequiredService<TelegramChatPersistenceService>();
-                var messageService = scope.ServiceProvider.GetRequiredService<TelegramMessagePersistenceService>();
-
-                var addedAds = await Process(fileName, adService, chatService, messageService, ct);
-                Interlocked.Add(ref totalAddedAds, addedAds);
-
-                _logger.LogInformation("File {FileName} processed in {ElapsedSeconds} seconds", chatFileName, Stopwatch.GetElapsedTime(chatProcessingTime).TotalSeconds);
-            });
-
+            var totalAddedAds = await ImportFiles(DateTime.UtcNow, cancellationToken);
             _logger.LogInformation("Chat processing completed");
 
             if (totalAddedAds > 0)
@@ -109,35 +80,85 @@ namespace TgJobAdAnalytics.Services.Uploads
             }
 
             return totalAddedAds;
+        }
 
 
-            async Task<int> Process(
-                string fileName,
-                TelegramAdPersistenceService adService,
-                TelegramChatPersistenceService chatService,
-                TelegramMessagePersistenceService messageService,
-                CancellationToken ct)
+        private async Task CleanImportedData(CancellationToken cancellationToken)
+        {
+            await _telegramChatPersistenceService.RemoveAll(cancellationToken);
+            await _telegramMessagePersistenceService.RemoveAll(cancellationToken);
+        }
+
+
+        private async Task<int> ImportFiles(DateTime timeStamp, CancellationToken cancellationToken)
+        {
+            var jsonFiles = Directory.GetFiles(_options.SourcePath)
+                .Where(f => f.EndsWith(".json"))
+                .ToList();
+
+            var totalAddedAds = 0;
+            var parallelOptions = new ParallelOptions
             {
-                var chat = await ReadChatFromFile(fileName, ct);
-                var chatState = await chatService.DetermineState(chat, ct);
+                CancellationToken = cancellationToken,
+                MaxDegreeOfParallelism = Environment.ProcessorCount
+            };
+            await Parallel.ForEachAsync(jsonFiles, parallelOptions, async (fileName, ct) =>
+            {
+                var addedAds = await ImportFile(fileName, timeStamp, ct);
+                Interlocked.Add(ref totalAddedAds, addedAds);
+            });
 
-                var addedMessages = await messageService.Upsert(chat, chatState, timeStamp, ct);
-                var addedAds = await adService.Upsert(chat, chatState, timeStamp, ct);
+            return totalAddedAds;
+        }
 
-                if (chatState == UploadedDataState.New || addedMessages > 0)
-                    await chatService.Upsert(chat, chatState, timeStamp, ct);
-                else
-                    _logger.LogInformation("No new messages for chat '{ChatName}'. Skipping chat update.", chat.Name);
 
-                return addedAds;
+        private async Task<int> ImportFile(string fileName, DateTime timeStamp, CancellationToken cancellationToken)
+        {
+            var chatProcessingTime = Stopwatch.GetTimestamp();
+            var chatFileName = Path.GetFileName(fileName);
+            _logger.LogInformation("Processing file: {FileName}", chatFileName);
+
+            await using var scope = _scopeFactory.CreateAsyncScope();
+            var adService = scope.ServiceProvider.GetRequiredService<TelegramAdPersistenceService>();
+            var chatService = scope.ServiceProvider.GetRequiredService<TelegramChatPersistenceService>();
+            var messageService = scope.ServiceProvider.GetRequiredService<TelegramMessagePersistenceService>();
+            var addedAds = await ImportChat(fileName, timeStamp, adService, chatService, messageService, cancellationToken);
+
+            _logger.LogInformation("File {FileName} processed in {ElapsedSeconds} seconds",
+                chatFileName, Stopwatch.GetElapsedTime(chatProcessingTime).TotalSeconds);
+            return addedAds;
+        }
+
+
+        private async Task<int> ImportChat(string fileName, DateTime timeStamp, TelegramAdPersistenceService adService,
+            TelegramChatPersistenceService chatService, TelegramMessagePersistenceService messageService, CancellationToken cancellationToken)
+        {
+            var chat = await TelegramChatJsonReader.ReadMetadata(fileName, cancellationToken);
+            var chatState = await chatService.DetermineState(chat, cancellationToken);
+            var addedMessages = await ImportMessages(fileName, chat, chatState, timeStamp, messageService, cancellationToken);
+            var addedAds = await adService.Upsert(chat, chatState, timeStamp, cancellationToken);
+
+            if (chatState == UploadedDataState.New || addedMessages > 0)
+                await chatService.Upsert(chat, chatState, timeStamp, cancellationToken);
+            else
+                _logger.LogInformation("No new messages for chat '{ChatName}'. Skipping chat update.", chat.Name);
+
+            return addedAds;
+        }
+
+
+        private async Task<int> ImportMessages(string fileName, TgChat chat, UploadedDataState chatState, DateTime timeStamp,
+            TelegramMessagePersistenceService messageService, CancellationToken cancellationToken)
+        {
+            await using var input = new TelegramChatJsonReader(path: fileName);
+            var addedMessages = 0;
+            await foreach (var batch in input.ReadBatches(_options.BatchSize, cancellationToken))
+            {
+                var batchChat = chat with { Messages = batch };
+                addedMessages += await messageService.Upsert(batchChat, chatState, timeStamp, cancellationToken);
             }
 
-
-            static async Task<TgChat> ReadChatFromFile(string name, CancellationToken cancellationToken)
-            {
-                await using var stream = new FileStream(name, FileMode.Open, FileAccess.Read, FileShare.Read, bufferSize: 65536, useAsync: true);
-                return await JsonSerializer.DeserializeAsync<TgChat>(stream, cancellationToken: cancellationToken);
-            }
+            return addedMessages;
         }
 
 
