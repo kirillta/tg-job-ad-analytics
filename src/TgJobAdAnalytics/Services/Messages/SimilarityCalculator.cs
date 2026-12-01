@@ -123,6 +123,9 @@ public sealed class SimilarityCalculator
             return [];
 
         var version = _vectorizationConfig?.GetActive().Version ?? _vectorizationOptions.CurrentVersion;
+        if (ads.All(a => string.IsNullOrEmpty(a.Text)))
+            return await DistinctStoredSignatures(ads, version, ct);
+
         var distinctAds = new ConcurrentBag<AdEntity>();
 
         var options = new ParallelOptions
@@ -131,35 +134,6 @@ public sealed class SimilarityCalculator
             TaskScheduler = _parallelOptions.TaskScheduler,
             CancellationToken = ct
         };
-
-        // When ads carry no text, retrieve pre-stored signatures from the vector store and deduplicate
-        // sequentially to avoid concurrent DbContext access and to keep LSH GetMatches+Add atomic.
-        if (ads.All(a => string.IsNullOrEmpty(a.Text)))
-        {
-            var lshCalculator = new LocalitySensitiveHashCalculator(_vectorizationOptions);
-            var result = new List<AdEntity>();
-
-            var adIds = ads.Select(a => a.Id).ToList();
-            var storedVectors = await _vectorStore.GetBatch(adIds, version, ct);
-
-            foreach (var ad in ads)
-            {
-                if (!storedVectors.TryGetValue(ad.Id, out var storedVector))
-                {
-                    result.Add(ad);
-                    continue;
-                }
-
-                var signature = SignatureSerializer.FromBytes(storedVector.Signature);
-                if (lshCalculator.GetMatches(signature).Count == 0)
-                {
-                    lshCalculator.Add(ad.Id, signature);
-                    result.Add(ad);
-                }
-            }
-
-            return result;
-        }
 
         await Parallel.ForEachAsync(ads, options, async (ad, token) =>
         {
@@ -196,6 +170,45 @@ public sealed class SimilarityCalculator
     }
 
 
+    private async Task<List<AdEntity>> DistinctStoredSignatures(List<AdEntity> ads, int version, CancellationToken cancellationToken)
+    {
+        var lshCalculator = new LocalitySensitiveHashCalculator(_vectorizationOptions);
+        var result = new List<AdEntity>();
+        foreach (var page in ads.Chunk(SignaturePageSize))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            await FilterSignaturePage(page, version, lshCalculator, result, cancellationToken);
+        }
+
+        return result;
+    }
+
+
+    private async Task FilterSignaturePage(AdEntity[] page, int version, LocalitySensitiveHashCalculator lshCalculator,
+        List<AdEntity> result, CancellationToken cancellationToken)
+    {
+        var adIds = page.Select(ad => ad.Id).ToArray();
+        var storedVectors = await _vectorStore!.GetBatch(adIds, version, cancellationToken);
+        foreach (var ad in page)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!storedVectors.TryGetValue(ad.Id, out var storedVector))
+            {
+                result.Add(ad);
+                continue;
+            }
+
+            var signature = SignatureSerializer.FromBytes(storedVector.Signature);
+            if (lshCalculator.GetMatches(signature).Count == 0)
+            {
+                lshCalculator.Add(ad.Id, signature);
+                result.Add(ad);
+            }
+        }
+    }
+
+
+    private const int SignaturePageSize = 900;
     private const double DuplicateThreshold = 0.92;
 
     private readonly ParallelOptions _parallelOptions;
