@@ -133,6 +133,7 @@ public static class HostHelper
             services.AddTransient<TelegramChatPersistenceService>();
             services.AddTransient<TelegramMessagePersistenceService>();
             services.AddTransient<TelegramAdPersistenceService>();
+            services.AddSingleton<JobAdClassificationService>();
             services.AddTransient<SimilarityCalculator>();
             services.AddTransient<TelegramChatImportService>();
 

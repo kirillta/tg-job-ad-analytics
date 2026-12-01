@@ -132,6 +132,15 @@ Additional automatically resolved operational folders (created relative to solut
 - `dist/` – final distributable (via script)
 
 ## Telegram Export Input
+Configure each source in `config/stacks/channel-stacks.json` by Telegram chat ID. The optional
+`"adSelectionMode": "JobChannel"` field enables untagged posts for job channels. These posts
+are checked by the configured OpenAI client before ads are created, excluding owner announcements,
+promotions and job-seeker posts. Short vacancies are accepted in this mode. Omit the field or
+use `"Tagged"` to retain existing hashtag filtering and the 300-character minimum.
+Restart the application after configuration changes. Re-import exports to recover previously
+discarded untagged messages. Rejected channel posts are checked again on subsequent imports;
+classification uses API calls, and failures stop the import rather than accepting unchecked posts.
+
 Export chats (JSON) via Telegram desktop. Place all exported JSON files (one folder per channel or combined) inside the `sources/` directory before running. Existing data handling depends on `Upload:Mode`:
 - `Skip` – do not import
 - `Append` – import only unseen messages

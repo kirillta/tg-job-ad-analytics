@@ -9,6 +9,8 @@ using TgJobAdAnalytics.Models.Telegram.Enums;
 using TgJobAdAnalytics.Models.Uploads;
 using TgJobAdAnalytics.Models.Uploads.Enums;
 using TgJobAdAnalytics.Utils;
+using TgJobAdAnalytics.Models.Stacks;
+using TgJobAdAnalytics.Services.Stacks;
 
 namespace TgJobAdAnalytics.Services.Uploads;
 
@@ -26,9 +28,10 @@ public sealed class TelegramMessagePersistenceService
     /// <param name="dbContext">Application database context.</param>
     /// <param name="options">Upload options controlling batch size and behavior.</param>
     /// <param name="parallelOptions">Parallel processing options for message transformation.</param>
-    public TelegramMessagePersistenceService(ILogger<TelegramMessagePersistenceService> logger, ApplicationDbContext dbContext, IOptions<UploadOptions> options, IOptions<ParallelOptions> parallelOptions)
+    public TelegramMessagePersistenceService(ILogger<TelegramMessagePersistenceService> logger, ApplicationDbContext dbContext, IOptions<UploadOptions> options, IOptions<ParallelOptions> parallelOptions, ChannelStackMappingManager mappingManager)
     {
         _logger = logger;
+        _mappingManager = mappingManager;
         _dbContext = dbContext;
         _options = options.Value;
         _parallelOptions = parallelOptions.Value;
@@ -87,6 +90,7 @@ public sealed class TelegramMessagePersistenceService
     private async Task<int> ProcessAndInsert(TgChat chat, List<TgMessage> messages, DateTime timeStamp, CancellationToken cancellationToken)
     {
         var entryBag = new ConcurrentBag<MessageEntity>();
+        var mode = await _mappingManager.GetAdSelectionMode(chat.Id);
         var parallelOptions = new ParallelOptions
         {
             CancellationToken = cancellationToken,
@@ -100,7 +104,7 @@ public sealed class TelegramMessagePersistenceService
                 return;
 
             var tags = ToRawTags(tgMessage.TextEntities);
-            if (tags.Count == 0)
+            if (tags.Count == 0 && mode == AdSelectionMode.Tagged)
                 return;
 
             var deterministicId = DeterministicGuid.Create(Namespaces.Messages, $"{chat.Id}:{tgMessage.Id}");
@@ -185,6 +189,7 @@ public sealed class TelegramMessagePersistenceService
 
     
     private readonly ApplicationDbContext _dbContext;
+    private readonly ChannelStackMappingManager _mappingManager;
     private readonly ILogger<TelegramMessagePersistenceService> _logger;
     private readonly UploadOptions _options;
     private readonly ParallelOptions _parallelOptions;

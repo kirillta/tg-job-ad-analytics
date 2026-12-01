@@ -12,6 +12,7 @@ using TgJobAdAnalytics.Services.Messages;
 using TgJobAdAnalytics.Services.Stacks;
 using TgJobAdAnalytics.Services.Vectors;
 using TgJobAdAnalytics.Utils;
+using TgJobAdAnalytics.Models.Stacks;
 
 namespace TgJobAdAnalytics.Services.Uploads;
 
@@ -41,9 +42,13 @@ public sealed class TelegramAdPersistenceService
         MinHashVectorizer minHashVectorizer,
         VectorStore vectorStore,
         VectorIndex vectorIndex,
-        ChannelStackResolverFactory channelStackResolverFactory)
+        ChannelStackResolverFactory channelStackResolverFactory,
+        ChannelStackMappingManager mappingManager,
+        JobAdClassificationService classifier)
     {
         _channelStackResolverFactory = channelStackResolverFactory;
+        _mappingManager = mappingManager;
+        _classifier = classifier;
         _dbContext = dbContext;
         _logger = logger;
         _minHashVectorizer = minHashVectorizer;
@@ -149,12 +154,15 @@ public sealed class TelegramAdPersistenceService
         _logger.LogInformation($"Processing {messages.Count} messages from chat {chat.Name}");
 
         var resolver = await _channelStackResolverFactory.Create();
+        var mode = await _mappingManager.GetAdSelectionMode(chat.Id);
+        if (mode == AdSelectionMode.JobChannel)
+            messages = await SelectChannelAds(messages, cancellationToken);
 
         var entries = new List<(AdEntity Ad, uint[] Signature, int ShingleCount)>();
         var entriesLock = new Lock();
         Parallel.ForEach(messages, _parallelOptions, () => (List: new List<(AdEntity Ad, uint[] Signature, int ShingleCount)>(), Builder: new StringBuilder()), (message, _, localState) =>
             {
-                if (!IsProcessable(message, timeStamp))
+                if (!IsProcessable(message, mode))
                     return localState;
 
                 var normalizedText = GetText(message, localState.Builder);
@@ -265,19 +273,19 @@ public sealed class TelegramAdPersistenceService
                 stringBuilder.Append(' ');
             }
 
-            if (stringBuilder.Length < MinimalValuebleMessageLength)
+            if (mode == AdSelectionMode.Tagged && stringBuilder.Length < MinimalValuebleMessageLength)
                 return string.Empty;
 
             return TextNormalizer.NormalizeAdText(stringBuilder.ToString());
         }
 
 
-        bool IsProcessable(MessageEntity message, DateTime timeStamp)
+        bool IsProcessable(MessageEntity message, AdSelectionMode selectionMode)
         {
             if (message.TextEntries.Count == 0)
                 return false;
 
-            if (message.Tags.Count == 0)
+            if (message.Tags.Count == 0 && selectionMode == AdSelectionMode.Tagged)
                 return false;
 
             var hashTags = message.TextEntries
@@ -288,7 +296,7 @@ public sealed class TelegramAdPersistenceService
             if (IsJob())
                 return false;
 
-            if (!IsAd())
+            if (selectionMode == AdSelectionMode.Tagged && !IsAd())
                 return false;
 
             return true;
@@ -303,6 +311,22 @@ public sealed class TelegramAdPersistenceService
         }
     }
 
+    private async Task<List<MessageEntity>> SelectChannelAds(List<MessageEntity> messages, CancellationToken cancellationToken)
+    {
+        var selected = new List<MessageEntity>();
+        foreach (var message in messages)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (message.Tags.Any(tag => JobTags.Contains(tag.ToLowerInvariant())))
+                continue;
+
+            var text = string.Join(' ', message.TextEntries.Select(entry => entry.Value));
+            if (!string.IsNullOrWhiteSpace(text) && await _classifier.IsJobAd(text, cancellationToken))
+                selected.Add(message);
+        }
+
+        return selected;
+    }
 
     private static readonly HashSet<string> JobTags = 
     [
@@ -338,6 +362,8 @@ public sealed class TelegramAdPersistenceService
 
 
     private readonly ChannelStackResolverFactory _channelStackResolverFactory;
+    private readonly ChannelStackMappingManager _mappingManager;
+    private readonly JobAdClassificationService _classifier;
     private readonly ApplicationDbContext _dbContext;
     private readonly ILogger<TelegramAdPersistenceService> _logger;
     private readonly MinHashVectorizer _minHashVectorizer;

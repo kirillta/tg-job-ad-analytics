@@ -93,6 +93,14 @@ public sealed class ChannelStackMappingManager
     }
 
 
+    public async ValueTask<AdSelectionMode> GetAdSelectionMode(long chatId)
+    {
+        var mapping = await Update();
+        return mapping.Channels.SingleOrDefault(c => c.ChatId == chatId)?.AdSelectionMode
+            ?? AdSelectionMode.Tagged;
+    }
+
+
     private ChannelStackMapping UploadFromFile()
     {
         if (!File.Exists(_options.MappingFilePath))
@@ -105,6 +113,12 @@ public sealed class ChannelStackMappingManager
         var mapping = JsonSerializer.Deserialize<ChannelStackMapping>(json) ?? new ChannelStackMapping();
 
         mapping.Channels ??= [];
+
+        foreach (var entry in mapping.Channels)
+        {
+            if (!Enum.IsDefined(entry.AdSelectionMode))
+                throw new JsonException($"Invalid ad selection mode for chat {entry.ChatId}.");
+        }
 
         return mapping;
     }

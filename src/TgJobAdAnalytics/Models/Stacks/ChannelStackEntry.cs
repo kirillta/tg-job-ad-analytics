@@ -7,6 +7,9 @@ namespace TgJobAdAnalytics.Models.Stacks;
 /// </summary>
 public sealed class ChannelStackEntry
 {
+    [JsonPropertyName("adSelectionMode")]
+    public AdSelectionMode AdSelectionMode { get; set; } = AdSelectionMode.Tagged;
+
     /// <summary>
     /// Telegram chat id used for matching.
     /// </summary>
