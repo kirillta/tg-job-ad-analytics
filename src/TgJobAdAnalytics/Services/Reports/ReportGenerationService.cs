@@ -33,7 +33,9 @@ public class ReportGenerationService
             .Where(s => s.Date < firstDayOfCurrentMonth)
             .ToList();
 
-        var ads = _dbContext.Ads.ToList();
+        var ads = _dbContext.Ads
+            .Select(ad => new { ad.Id, ad.StackId, ad.Location, ad.WorkFormat })
+            .ToList();
         
         var stackNames = _dbContext.TechnologyStacks.ToDictionary(ts => ts.Id, ts => ts.Name);
         var adStackMapping = ads
