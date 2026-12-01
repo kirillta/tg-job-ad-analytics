@@ -20,8 +20,10 @@ namespace Tests;
 
 public class ImportBatchTrackingTests
 {
-    [Fact]
-    public async Task ImportClearsCommittedBatchesAndSupportsAppend()
+    [Theory]
+    [InlineData(UploadedDataState.New)]
+    [InlineData(UploadedDataState.Existing)]
+    public async Task ImportClearsCommittedBatchesAndSupportsAppend(UploadedDataState initialAdState)
     {
         var ct = TestContext.Current.CancellationToken;
         await using var connection = new SqliteConnection("Data Source=:memory:");
@@ -72,7 +74,7 @@ public class ImportBatchTrackingTests
             Assert.Empty(context.ChangeTracker.Entries());
             Assert.Equal(new[] { 2, 2, 1 }, observer.BatchCounts);
             observer.BatchCounts.Clear();
-            Assert.Equal(5, await ads.Upsert(chat, UploadedDataState.New, DateTime.UtcNow, ct));
+            Assert.Equal(5, await ads.Upsert(chat, initialAdState, DateTime.UtcNow, ct));
             Assert.Empty(context.ChangeTracker.Entries());
             var entitiesPerAd = 2 + config.GetActive().LshBandCount;
             Assert.Equal(new[] { 2 * entitiesPerAd, 2 * entitiesPerAd, entitiesPerAd }, observer.BatchCounts);
@@ -87,6 +89,20 @@ public class ImportBatchTrackingTests
             Assert.Equal(6, await context.Ads.IgnoreQueryFilters().CountAsync(ct));
             Assert.Equal(6, await context.AdVectors.CountAsync(ct));
             Assert.Equal(6 * config.GetActive().LshBandCount, await context.LshBuckets.CountAsync(ct));
+
+            var pending = new TgChat(42, "Test",
+            [
+                new TgMessage(long.MinValue, DateTime.UtcNow, [new TgTextEntry("#vacancy", TgTextEntryType.HashTag)]),
+                new TgMessage(0, DateTime.UtcNow, [new TgTextEntry("#vacancy", TgTextEntryType.HashTag)]),
+                new TgMessage(long.MaxValue, DateTime.UtcNow, chat.Messages[0].TextEntities)
+            ]);
+            Assert.Equal(3, await messages.Upsert(pending, UploadedDataState.Existing, DateTime.UtcNow, ct));
+            Assert.Equal(1, await ads.Upsert(pending, UploadedDataState.Existing, DateTime.UtcNow, ct));
+            Assert.Equal(0, await ads.Upsert(pending, UploadedDataState.Existing, DateTime.UtcNow, ct));
+            Assert.Equal(9, await context.Messages.CountAsync(ct));
+            Assert.Equal(7, await context.Ads.IgnoreQueryFilters().CountAsync(ct));
+            Assert.Equal(7, await context.AdVectors.CountAsync(ct));
+            Assert.Equal(7 * config.GetActive().LshBandCount, await context.LshBuckets.CountAsync(ct));
         }
         finally
         {

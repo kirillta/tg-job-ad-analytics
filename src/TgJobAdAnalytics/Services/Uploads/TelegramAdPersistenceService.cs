@@ -86,66 +86,48 @@ public sealed class TelegramAdPersistenceService
     public async Task<int> Upsert(TgChat chat, UploadedDataState state, DateTime timeStamp, CancellationToken cancellationToken) 
         => state switch
         {
-            UploadedDataState.New => await AddAll(chat, timeStamp, cancellationToken),
-            UploadedDataState.Existing => await AddOnlyNew(chat, timeStamp, cancellationToken),
+            UploadedDataState.New => await ProcessMessagePages(chat, timeStamp, onlyNew: false, cancellationToken),
+            UploadedDataState.Existing => await ProcessMessagePages(chat, timeStamp, onlyNew: true, cancellationToken),
             _ => throw new ArgumentOutOfRangeException(nameof(state), state, null)
         };
 
 
-    private async Task<int> AddAll(TgChat chat, DateTime timeStamp, CancellationToken cancellationToken)
+    private async Task<int> ProcessMessagePages(TgChat chat, DateTime timeStamp, bool onlyNew, CancellationToken cancellationToken)
     {
-        var pageSize = _uploadOptions.BatchSize;
-        var offset = 0;
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(_uploadOptions.BatchSize);
+        long? afterMessageId = null;
         var totalAdded = 0;
 
         while (true)
         {
-            var messages = await _dbContext.Messages
-                .Where(m => m.TelegramChatId == chat.Id)
-                .OrderBy(m => m.Id)
-                .Skip(offset)
-                .Take(pageSize)
-                .ToListAsync(cancellationToken);
+            var messages = await ReadMessagePage(chat.Id, afterMessageId, onlyNew, cancellationToken);
 
             if (messages.Count == 0)
                 break;
 
-            totalAdded += await ProcessAndInsert(chat, messages, timeStamp, cancellationToken, skipExistenceCheck: true);
+            afterMessageId = messages[^1].TelegramMessageId;
+            totalAdded += await ProcessAndInsert(chat, messages, timeStamp, cancellationToken, skipExistenceCheck: !onlyNew);
 
-            if (messages.Count < pageSize)
+            if (messages.Count < _uploadOptions.BatchSize)
                 break;
-
-            offset += pageSize;
         }
 
         return totalAdded;
     }
 
 
-    private async Task<int> AddOnlyNew(TgChat chat, DateTime timeStamp, CancellationToken cancellationToken)
+    private Task<List<MessageEntity>> ReadMessagePage(long chatId, long? afterMessageId, bool onlyNew, CancellationToken cancellationToken)
     {
-        var diff = await _dbContext.Messages
-            .Where(m => m.TelegramChatId == chat.Id && !_dbContext.Ads.IgnoreQueryFilters().Any(a => a.MessageId == m.Id))
-            .Select(m => m.Id)
+        var query = _dbContext.Messages.AsNoTracking().Where(message => message.TelegramChatId == chatId);
+        if (afterMessageId.HasValue)
+            query = query.Where(message => message.TelegramMessageId > afterMessageId.Value);
+
+        if (onlyNew)
+            query = query.Where(message => !_dbContext.Ads.IgnoreQueryFilters().Any(ad => ad.MessageId == message.Id));
+
+        return query.OrderBy(message => message.TelegramMessageId)
+            .Take(_uploadOptions.BatchSize)
             .ToListAsync(cancellationToken);
-
-        if (diff.Count == 0)
-            return 0;
-
-        var pageSize = _uploadOptions.BatchSize;
-        var totalAdded = 0;
-
-        for (var offset = 0; offset < diff.Count; offset += pageSize)
-        {
-            var page = diff.GetRange(offset, Math.Min(pageSize, diff.Count - offset));
-            var messages = await _dbContext.Messages
-                .Where(m => page.Contains(m.Id))
-                .ToListAsync(cancellationToken);
-
-            totalAdded += await ProcessAndInsert(chat, messages, timeStamp, cancellationToken);
-        }
-
-        return totalAdded;
     }
 
 
