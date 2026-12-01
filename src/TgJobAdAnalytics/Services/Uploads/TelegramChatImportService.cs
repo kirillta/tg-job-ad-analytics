@@ -136,30 +136,21 @@ namespace TgJobAdAnalytics.Services.Uploads
         {
             var chat = await TelegramChatJsonReader.ReadMetadata(fileName, cancellationToken);
             var chatState = await chatService.DetermineState(chat, cancellationToken);
-            var addedMessages = await ImportMessages(fileName, chat, chatState, timeStamp, messageService, cancellationToken);
-            var addedAds = await adService.Upsert(chat, chatState, timeStamp, cancellationToken);
-
-            if (chatState == UploadedDataState.New || addedMessages > 0)
-                await chatService.Upsert(chat, chatState, timeStamp, cancellationToken);
-            else
-                _logger.LogInformation("No new messages for chat '{ChatName}'. Skipping chat update.", chat.Name);
-
-            return addedAds;
+            await ImportMessages(fileName, chat, chatState, timeStamp, messageService, cancellationToken);
+            await chatService.Upsert(chat, chatState, timeStamp, cancellationToken);
+            return await adService.Upsert(chat, chatState, timeStamp, cancellationToken);
         }
 
 
-        private async Task<int> ImportMessages(string fileName, TgChat chat, UploadedDataState chatState, DateTime timeStamp,
+        private async Task ImportMessages(string fileName, TgChat chat, UploadedDataState chatState, DateTime timeStamp,
             TelegramMessagePersistenceService messageService, CancellationToken cancellationToken)
         {
             await using var input = new TelegramChatJsonReader(path: fileName);
-            var addedMessages = 0;
             await foreach (var batch in input.ReadBatches(_options.BatchSize, cancellationToken))
             {
                 var batchChat = chat with { Messages = batch };
-                addedMessages += await messageService.Upsert(batchChat, chatState, timeStamp, cancellationToken);
+                await messageService.Upsert(batchChat, chatState, timeStamp, cancellationToken);
             }
-
-            return addedMessages;
         }
 
 

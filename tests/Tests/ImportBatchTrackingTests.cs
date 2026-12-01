@@ -3,9 +3,11 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Microsoft.Extensions.DependencyInjection;
 using NSubstitute;
 using TgJobAdAnalytics.Data;
 using TgJobAdAnalytics.Models.Messages;
+using TgJobAdAnalytics.Models.OpenAI;
 using TgJobAdAnalytics.Models.Stacks;
 using TgJobAdAnalytics.Models.Telegram;
 using TgJobAdAnalytics.Models.Telegram.Enums;
@@ -21,9 +23,11 @@ namespace Tests;
 public class ImportBatchTrackingTests
 {
     [Theory]
-    [InlineData(UploadedDataState.New)]
-    [InlineData(UploadedDataState.Existing)]
-    public async Task ImportClearsCommittedBatchesAndSupportsAppend(UploadedDataState initialAdState)
+    [InlineData(UploadedDataState.New, AdSelectionMode.Tagged)]
+    [InlineData(UploadedDataState.Existing, AdSelectionMode.Tagged)]
+    [InlineData(UploadedDataState.New, AdSelectionMode.JobChannel)]
+    [InlineData(UploadedDataState.Existing, AdSelectionMode.JobChannel)]
+    public async Task ImportClearsCommittedBatchesAndSupportsAppend(UploadedDataState initialAdState, AdSelectionMode selectionMode)
     {
         var ct = TestContext.Current.CancellationToken;
         await using var connection = new SqliteConnection("Data Source=:memory:");
@@ -40,10 +44,14 @@ public class ImportBatchTrackingTests
 
         var mappingPath = Path.GetTempFileName();
         var exportPath = Path.GetTempFileName();
+        var sourcePath = Path.Combine(Path.GetTempPath(), $"sources-{Guid.NewGuid():N}");
         try
         {
             await File.WriteAllTextAsync(mappingPath,
-                """{"channels":[{"chatId":42,"channel":"Test","stack":"dotnet"}]}""", ct);
+                System.Text.Json.JsonSerializer.Serialize(new ChannelStackMapping
+                {
+                    Channels = [new ChannelStackEntry { ChatId = 42, Channel = "Test", StackName = "dotnet", AdSelectionMode = selectionMode }]
+                }), ct);
             var mapping = new ChannelStackMappingManager(NullLogger<ChannelStackMappingManager>.Instance,
                 factory, Options.Create(new StackMappingOptions { MappingFilePath = mappingPath }));
             await mapping.Update();
@@ -54,10 +62,12 @@ public class ImportBatchTrackingTests
             var config = new OptionVectorizationConfig(Options.Create(new VectorizationOptions()));
             var messages = new TelegramMessagePersistenceService(NullLogger<TelegramMessagePersistenceService>.Instance,
                 context, upload, parallel, mapping);
+            using var classifier = new JobAdClassificationService(Substitute.For<OpenAI.Chat.ChatClient>(), factory,
+                upload, Options.Create(new OpenAiOptions { Model = "test-model" }));
             var ads = new TelegramAdPersistenceService(NullLogger<TelegramAdPersistenceService>.Instance,
                 context, parallel, upload, new MinHashVectorizer(config), new VectorStore(context, config),
                 new VectorIndex(context, config), new ChannelStackResolverFactory(NullLoggerFactory.Instance, context, mapping),
-                mapping, null!);
+                mapping, classifier);
             var chat = new TgChat(42, "Test", Enumerable.Range(1, 5).Select(id => new TgMessage(id, DateTime.UtcNow,
                 [new TgTextEntry(new string('a', 350), TgTextEntryType.PlainText),
                  new TgTextEntry("#vacancy", TgTextEntryType.HashTag)])).ToList());
@@ -92,9 +102,11 @@ public class ImportBatchTrackingTests
 
             var pending = new TgChat(42, "Test",
             [
-                new TgMessage(long.MinValue, DateTime.UtcNow, [new TgTextEntry("#vacancy", TgTextEntryType.HashTag)]),
-                new TgMessage(0, DateTime.UtcNow, [new TgTextEntry("#vacancy", TgTextEntryType.HashTag)]),
-                new TgMessage(long.MaxValue, DateTime.UtcNow, chat.Messages[0].TextEntities)
+                new TgMessage(long.MinValue, DateTime.UtcNow, [new TgTextEntry("#ищу", TgTextEntryType.HashTag)]),
+                new TgMessage(0, DateTime.UtcNow, [new TgTextEntry("#ищу", TgTextEntryType.HashTag)]),
+                new TgMessage(long.MaxValue, DateTime.UtcNow,
+                    [new TgTextEntry(new string('a', 350) + "\uFFFE", TgTextEntryType.PlainText),
+                     new TgTextEntry("#vacancy", TgTextEntryType.HashTag)])
             ]);
             Assert.Equal(3, await messages.Upsert(pending, UploadedDataState.Existing, DateTime.UtcNow, ct));
             Assert.Equal(1, await ads.Upsert(pending, UploadedDataState.Existing, DateTime.UtcNow, ct));
@@ -103,11 +115,35 @@ public class ImportBatchTrackingTests
             Assert.Equal(7, await context.Ads.IgnoreQueryFilters().CountAsync(ct));
             Assert.Equal(7, await context.AdVectors.CountAsync(ct));
             Assert.Equal(7 * config.GetActive().LshBandCount, await context.LshBuckets.CountAsync(ct));
+            var adTexts = await context.Ads.IgnoreQueryFilters().Select(ad => ad.Text).ToListAsync(ct);
+            Assert.All(adTexts, text => Assert.DoesNotContain("\uFFFE", text));
+
+            Directory.CreateDirectory(sourcePath);
+            File.Copy(exportPath, Path.Combine(sourcePath, "chat.json"));
+            var chatService = new TelegramChatPersistenceService(NullLogger<TelegramChatPersistenceService>.Instance, context);
+            using var services = new ServiceCollection()
+                .AddScoped(_ => messages)
+                .AddScoped(_ => ads)
+                .AddScoped(_ => chatService)
+                .BuildServiceProvider();
+            var importer = new TelegramChatImportService(NullLogger<TelegramChatImportService>.Instance, context,
+                Options.Create(new UploadOptions { SourcePath = sourcePath, BatchSize = 2, MaxConcurrentFiles = 1 }),
+                services.GetRequiredService<IServiceScopeFactory>(), ads, chatService, messages, null!);
+            Assert.False(await context.Chats.AnyAsync(ct));
+            Assert.Equal(0, await importer.ImportFromJson(ct));
+            var recoveredChat = await context.Chats.SingleAsync(ct);
+            Assert.Equal(chat.Id, recoveredChat.TelegramId);
+            Assert.Equal(chat.Name, recoveredChat.Name);
         }
         finally
         {
             File.Delete(mappingPath);
             File.Delete(exportPath);
+            if (Directory.Exists(sourcePath))
+            {
+                File.Delete(Path.Combine(sourcePath, "chat.json"));
+                Directory.Delete(sourcePath);
+            }
         }
     }
 

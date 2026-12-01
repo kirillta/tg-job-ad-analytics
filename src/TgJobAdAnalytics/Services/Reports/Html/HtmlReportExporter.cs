@@ -28,7 +28,8 @@ public sealed class HtmlReportExporter : IReportExporter
         UiLocalizer uiLocalizer,
         StackComparisonDataBuilder stackComparisonDataBuilder,
         StackAwareStatisticsCalculator stackAwareStatisticsCalculator,
-        StackBackfillService stackBackfillService)
+        StackBackfillService stackBackfillService,
+        ChannelStackMappingManager channelStackMappingManager)
     {
         _dbContext = dbContext;
         _options = options.Value;
@@ -39,6 +40,7 @@ public sealed class HtmlReportExporter : IReportExporter
         _stackAwareStatisticsCalculator = stackAwareStatisticsCalculator;
         _uiLocalizer = uiLocalizer;
         _stackBackfillService = stackBackfillService;
+        _channelStackMappingManager = channelStackMappingManager;
         
         _templateRenderer = new TemplateRenderer(_options.TemplatePath);
     }
@@ -64,14 +66,17 @@ public sealed class HtmlReportExporter : IReportExporter
     public void Write(Report report) => Write([report]);
 
 
-    private List<DataSourceModel> BuildDataSourceModels()
+    /// <summary>
+    /// Builds source statistics for imported chats, including channels with missing chat metadata.
+    /// </summary>
+    internal List<DataSourceModel> BuildDataSourceModels()
     {
         var dates = _dbContext.Messages
             .GroupBy(m => m.TelegramChatId)
             .Select(g => new { ChatId = g.Key, MinDate = g.Min(m => m.TelegramMessageDate) })
             .ToDictionary(x => x.ChatId, x => x.MinDate);
 
-        var chats = _dbContext.Chats.ToList();
+        var chats = LoadSourceNames(dates.Keys);
         var lastDayOfThePreviousMonth = new DateOnly(DateTime.UtcNow.Year, DateTime.UtcNow.Month, 1).AddDays(-1);
         var firstDayOfThePreviousMonth = new DateOnly(lastDayOfThePreviousMonth.Year, lastDayOfThePreviousMonth.Month, 1);
 
@@ -115,6 +120,30 @@ public sealed class HtmlReportExporter : IReportExporter
                 processedMessages: processedMessages,
                 extractedSalaries: extractedSalaries,
                 lastMonthSalaries: lastMonthSalaries));
+        }
+
+        return results;
+    }
+
+
+    private List<(long TelegramId, string Name)> LoadSourceNames(IEnumerable<long> sourceIds)
+    {
+        var chats = _dbContext.Chats.Select(chat => new { chat.TelegramId, chat.Name }).ToList();
+        var results = chats.Select(chat => (chat.TelegramId, chat.Name)).ToList();
+        var knownIds = chats.Select(chat => chat.TelegramId).ToHashSet();
+        var missingIds = sourceIds.Where(id => !knownIds.Contains(id)).ToList();
+        if (missingIds.Count == 0)
+            return results;
+
+        var mapping = _channelStackMappingManager.Update().GetAwaiter().GetResult();
+        var configuredNames = mapping.Channels.ToDictionary(channel => channel.ChatId, channel => channel.Channel);
+        foreach (var id in missingIds)
+        {
+            var name = configuredNames.GetValueOrDefault(id);
+            if (string.IsNullOrWhiteSpace(name))
+                name = id.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+            results.Add((id, name));
         }
 
         return results;
@@ -280,6 +309,7 @@ public sealed class HtmlReportExporter : IReportExporter
     private readonly TemplateRenderer _templateRenderer;
     private readonly UiLocalizer _uiLocalizer;
     private readonly StackBackfillService _stackBackfillService;
+    private readonly ChannelStackMappingManager _channelStackMappingManager;
 
     private sealed record PublishedSidecar(DateTime PublishedUtc);
 }

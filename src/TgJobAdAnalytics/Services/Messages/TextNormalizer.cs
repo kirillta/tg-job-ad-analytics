@@ -18,25 +18,28 @@ public static class TextNormalizer
     /// <returns>Normalized text suitable for downstream tokenization and shingling.</returns>
     public static string NormalizeTextEntry(string text)
     {
-        var rentedArray = ArrayPool<char>.Shared.Rent(text.Length);
-        var clearedText = rentedArray.AsSpan(0, text.Length);
-        text.Normalize().AsSpan().CopyTo(clearedText);
+        var normalizedText = NormalizeUnicode(text);
+        var rentedArray = ArrayPool<char>.Shared.Rent(normalizedText.Length);
+        try
+        {
+            var clearedText = rentedArray.AsSpan(0, normalizedText.Length);
+            normalizedText.AsSpan().CopyTo(clearedText);
 
-        clearedText = ReplaceDashesWithOne(clearedText);
-        clearedText = ExcludeNonAlphabeticOrNumbers(clearedText);
-        clearedText = ReplaceMultipleSpacesWithOne(clearedText);
-        clearedText = ReplaceCurrencyNamesWithSymbols(clearedText);
-        clearedText = ReplaceMultipleSpacesWithOne(clearedText);
-        clearedText = RemoveThousandSeparators(clearedText);
-        clearedText = RemoveSpaceBetweenDigitAndCurrencySign(clearedText);
-        clearedText = RemoveSpaceBetweenSalaryRangeBounds(clearedText);
+            clearedText = ReplaceDashesWithOne(clearedText);
+            clearedText = ExcludeNonAlphabeticOrNumbers(clearedText);
+            clearedText = ReplaceMultipleSpacesWithOne(clearedText);
+            clearedText = ReplaceCurrencyNamesWithSymbols(clearedText);
+            clearedText = ReplaceMultipleSpacesWithOne(clearedText);
+            clearedText = RemoveThousandSeparators(clearedText);
+            clearedText = RemoveSpaceBetweenDigitAndCurrencySign(clearedText);
+            clearedText = RemoveSpaceBetweenSalaryRangeBounds(clearedText);
 
-        var result = clearedText.Trim().ToString();
-
-        Array.Clear(rentedArray);
-        ArrayPool<char>.Shared.Return(rentedArray);
-
-        return result;
+            return clearedText.Trim().ToString();
+        }
+        finally
+        {
+            ArrayPool<char>.Shared.Return(rentedArray, clearArray: true);
+        }
     }
 
 
@@ -63,6 +66,39 @@ public static class TextNormalizer
         ArrayPool<char>.Shared.Return(rentedArray);
 
         return result;
+    }
+
+
+    private static string NormalizeUnicode(string text)
+    {
+        try
+        {
+            return text.Normalize();
+        }
+        catch (ArgumentException)
+        {
+            return RepairUnicode(text).Normalize();
+        }
+    }
+
+
+    private static string RepairUnicode(string text)
+    {
+        var result = new System.Text.StringBuilder(capacity: text.Length);
+        Span<char> characters = stackalloc char[2];
+        foreach (var rune in text.EnumerateRunes())
+        {
+            if (rune.Value == 0xFFFE)
+            {
+                result.Append('\uFFFD');
+                continue;
+            }
+
+            var count = rune.EncodeToUtf16(characters);
+            result.Append(characters[..count]);
+        }
+
+        return result.ToString();
     }
 
 
