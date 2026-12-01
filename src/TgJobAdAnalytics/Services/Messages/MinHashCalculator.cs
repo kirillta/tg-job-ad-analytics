@@ -1,5 +1,6 @@
 ﻿using System.Diagnostics;
 using System.Text;
+using System.Buffers;
 using TgJobAdAnalytics.Models.Messages;
 
 namespace TgJobAdAnalytics.Services.Messages;
@@ -20,10 +21,8 @@ public sealed class MinHashCalculator
         Debug.Assert(vectorizationOptions.HashFunctionCount > 0, "Hash function count must be positive");
         Debug.Assert(vocabularySize > 0, "Vocabulary size must be positive");
 
-        _vectorizationOptions = vectorizationOptions;
-
         var universeBitSize = BitsForUniverse(vocabularySize);
-        _hashFunctions = GenerateHashFunctions(_vectorizationOptions.HashFunctionCount, universeBitSize, _vectorizationOptions.MinHashSeed);
+        _hashFunctions = GenerateHashFunctions(vectorizationOptions.HashFunctionCount, universeBitSize, vectorizationOptions.MinHashSeed);
     }
 
 
@@ -31,16 +30,16 @@ public sealed class MinHashCalculator
     /// Generates a MinHash signature for the supplied set of shingles.
     /// </summary>
     /// <param name="shingles">Distinct set of textual shingles (n-grams) representing a document.</param>
-    /// <returns>Read-only span over the computed signature (array of hash minima across hash functions).</returns>
-    public ReadOnlySpan<uint> GenerateSignature(HashSet<string> shingles)
+    /// <returns>A new array of hash minima across hash functions, owned by the caller.</returns>
+    public uint[] GenerateSignature(HashSet<string> shingles)
     {
-        var signature = new uint[_vectorizationOptions.HashFunctionCount];
+        var signature = new uint[HashFunctionCount];
         Array.Fill(signature, uint.MaxValue);
 
         foreach (string shingle in shingles)
         {
             var shingleHash = StableHash32(shingle);
-            for (int i = 0; i < _vectorizationOptions.HashFunctionCount; i++)
+            for (int i = 0; i < HashFunctionCount; i++)
             {
                 var hashValue = _hashFunctions[i](shingleHash);
                 if (hashValue < signature[i])
@@ -56,7 +55,7 @@ public sealed class MinHashCalculator
     /// Gets the number of hash functions used to compute the MinHash signature.
     /// </summary>
     public int HashFunctionCount 
-        => _vectorizationOptions.HashFunctionCount;
+        => _hashFunctions.Count;
 
 
     private static int BitsForUniverse(int universeSize)
@@ -101,11 +100,34 @@ public sealed class MinHashCalculator
 
     private static int StableHash32(string value)
     {
-        uint hash = FNV_OFFSET;
-        var bytes = Encoding.UTF8.GetBytes(value);
-        foreach (var b in bytes)
+        var capacity = Encoding.UTF8.GetMaxByteCount(value.Length);
+        byte[]? rented = null;
+        Span<byte> bytes = stackalloc byte[256];
+        if (capacity > bytes.Length)
         {
-            hash ^= b;
+            rented = ArrayPool<byte>.Shared.Rent(capacity);
+            bytes = rented;
+        }
+
+        try
+        {
+            var count = Encoding.UTF8.GetBytes(value.AsSpan(), bytes);
+            return HashBytes(bytes[..count]);
+        }
+        finally
+        {
+            if (rented is not null)
+                ArrayPool<byte>.Shared.Return(rented);
+        }
+    }
+
+
+    private static int HashBytes(ReadOnlySpan<byte> bytes)
+    {
+        uint hash = FNV_OFFSET;
+        foreach (var value in bytes)
+        {
+            hash ^= value;
             hash *= FNV_PRIME;
         }
 
@@ -117,5 +139,4 @@ public sealed class MinHashCalculator
     private const uint FNV_PRIME = 16777619;
 
     private readonly List<Func<int, uint>> _hashFunctions;
-    private readonly VectorizationOptions _vectorizationOptions;
 }
